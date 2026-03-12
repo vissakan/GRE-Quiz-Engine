@@ -1,0 +1,912 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>GRE Adaptive Engine</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet" />
+<style>
+  /* ── Reset & Base ── */
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg:         #0a0a0f;
+    --surface:    #111118;
+    --card:       #16161f;
+    --border:     rgba(255,255,255,0.07);
+    --text:       #e8e8f0;
+    --muted:      #6b6b80;
+    --accent:     #7c6af5;
+    --accent-glow:#7c6af540;
+    --correct:    #22d3a0;
+    --correct-bg: #22d3a015;
+    --wrong:      #f5506e;
+    --wrong-bg:   #f5506e15;
+    --gold:       #f0c040;
+  }
+
+  html, body {
+    height: 100%;
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 16px;
+    line-height: 1.6;
+    overflow-x: hidden;
+  }
+
+  /* ── Noise texture overlay ── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.04'/%3E%3C/svg%3E");
+    pointer-events: none; z-index: 0;
+    opacity: 0.4;
+  }
+
+  /* ── Ambient glow blobs ── */
+  .blob {
+    position: fixed;
+    border-radius: 50%;
+    filter: blur(120px);
+    pointer-events: none;
+    z-index: 0;
+    animation: drift 12s ease-in-out infinite alternate;
+  }
+  .blob-1 { width: 600px; height: 600px; background: #7c6af518; top: -200px; left: -200px; }
+  .blob-2 { width: 400px; height: 400px; background: #22d3a010; bottom: -100px; right: -100px; animation-delay: -6s; }
+
+  @keyframes drift {
+    from { transform: translate(0,0) scale(1); }
+    to   { transform: translate(40px,30px) scale(1.08); }
+  }
+
+  /* ── Layout ── */
+  #app {
+    position: relative; z-index: 1;
+    min-height: 100vh;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    padding: 2rem 1rem;
+  }
+
+  .screen { width: 100%; max-width: 680px; animation: fadeUp 0.5s ease both; }
+
+  @keyframes fadeUp {
+    from { opacity: 0; transform: translateY(24px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  /* ── Logo / Header ── */
+  .logo {
+    font-family: 'DM Serif Display', serif;
+    font-size: 1.1rem;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--muted);
+    text-align: center;
+    margin-bottom: 3rem;
+  }
+  .logo span { color: var(--accent); }
+
+  /* ── Cards ── */
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 2.5rem;
+    box-shadow: 0 24px 80px rgba(0,0,0,0.4);
+  }
+
+  /* ── Welcome Screen ── */
+  .welcome-title {
+    font-family: 'DM Serif Display', serif;
+    font-size: clamp(2.2rem, 6vw, 3.5rem);
+    line-height: 1.1;
+    margin-bottom: 1rem;
+  }
+  .welcome-title em { font-style: italic; color: var(--accent); }
+  .welcome-sub {
+    color: var(--muted);
+    font-size: 1rem;
+    margin-bottom: 2.5rem;
+    max-width: 440px;
+  }
+  .meta-row {
+    display: flex; gap: 1.5rem; margin-bottom: 2.5rem; flex-wrap: wrap;
+  }
+  .meta-pill {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 99px;
+    padding: 0.45rem 1.1rem;
+    font-size: 0.82rem;
+    color: var(--muted);
+    display: flex; align-items: center; gap: 0.4rem;
+  }
+  .meta-pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+
+  /* ── Inputs ── */
+  .input-group { margin-bottom: 1.5rem; }
+  .input-group label { display: block; font-size: 0.82rem; color: var(--muted); margin-bottom: 0.5rem; letter-spacing: 0.05em; }
+  .input-group input {
+    width: 100%;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 0.85rem 1.1rem;
+    color: var(--text);
+    font-family: 'DM Sans', sans-serif;
+    font-size: 0.95rem;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .input-group input:focus { border-color: var(--accent); }
+  .input-group input::placeholder { color: var(--muted); }
+
+  /* ── Buttons ── */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 0.5rem;
+    padding: 0.85rem 2rem;
+    border-radius: 12px;
+    font-family: 'DM Sans', sans-serif;
+    font-size: 0.95rem;
+    font-weight: 500;
+    cursor: pointer;
+    border: none;
+    transition: all 0.2s;
+  }
+  .btn-primary {
+    background: var(--accent);
+    color: #fff;
+    box-shadow: 0 0 30px var(--accent-glow);
+  }
+  .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 0 50px var(--accent-glow); }
+  .btn-primary:active { transform: translateY(0); }
+  .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+  .btn-outline {
+    background: transparent;
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
+  .btn-outline:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* ── Progress bar ── */
+  .progress-wrap {
+    margin-bottom: 2rem;
+  }
+  .progress-meta {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 0.6rem;
+  }
+  .progress-label { font-size: 0.8rem; color: var(--muted); }
+  .progress-count {
+    font-family: 'DM Serif Display', serif;
+    font-size: 1.1rem;
+  }
+  .progress-track {
+    height: 4px;
+    background: var(--surface);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent), #a590ff);
+    border-radius: 99px;
+    transition: width 0.6s cubic-bezier(0.4,0,0.2,1);
+  }
+
+  /* ── Ability indicator ── */
+  .ability-row {
+    display: flex; align-items: center; gap: 1rem;
+    padding: 1rem 1.2rem;
+    background: var(--surface);
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    margin-bottom: 2rem;
+  }
+  .ability-label { font-size: 0.8rem; color: var(--muted); flex: 1; }
+  .ability-score {
+    font-family: 'DM Serif Display', serif;
+    font-size: 1.5rem;
+    color: var(--accent);
+    transition: all 0.4s;
+  }
+  .ability-bar-wrap { flex: 2; height: 6px; background: var(--card); border-radius: 99px; overflow: hidden; }
+  .ability-bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #22d3a0, var(--accent));
+    border-radius: 99px;
+    transition: width 0.8s cubic-bezier(0.4,0,0.2,1);
+  }
+
+  /* ── Question ── */
+  .q-topic {
+    font-size: 0.75rem;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 0.5rem;
+  }
+  .q-text {
+    font-family: 'DM Serif Display', serif;
+    font-size: clamp(1.15rem, 3vw, 1.45rem);
+    line-height: 1.5;
+    margin-bottom: 1.8rem;
+    color: var(--text);
+  }
+  .difficulty-badge {
+    display: inline-flex; align-items: center; gap: 0.35rem;
+    font-size: 0.72rem; color: var(--muted);
+    padding: 0.3rem 0.7rem;
+    background: var(--surface);
+    border-radius: 99px;
+    border: 1px solid var(--border);
+    margin-bottom: 1.5rem;
+  }
+
+  /* ── Options ── */
+  .options { display: flex; flex-direction: column; gap: 0.75rem; }
+
+  .option {
+    display: flex; align-items: center; gap: 1rem;
+    padding: 1rem 1.2rem;
+    background: var(--surface);
+    border: 1.5px solid var(--border);
+    border-radius: 14px;
+    cursor: pointer;
+    transition: all 0.18s ease;
+    user-select: none;
+    position: relative;
+    overflow: hidden;
+  }
+  .option::before {
+    content: '';
+    position: absolute; inset: 0;
+    background: var(--accent);
+    opacity: 0;
+    transition: opacity 0.2s;
+  }
+  .option:hover { border-color: var(--accent); transform: translateX(4px); }
+  .option:hover::before { opacity: 0.04; }
+
+  .option-key {
+    width: 32px; height: 32px;
+    border-radius: 8px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--muted);
+    flex-shrink: 0;
+    transition: all 0.2s;
+  }
+  .option-text { font-size: 0.95rem; line-height: 1.5; }
+
+  /* Selected */
+  .option.selected {
+    border-color: var(--accent);
+    background: var(--accent-glow);
+  }
+  .option.selected .option-key {
+    background: var(--accent);
+    color: #fff;
+    border-color: var(--accent);
+  }
+
+  /* Correct reveal */
+  .option.correct {
+    border-color: var(--correct) !important;
+    background: var(--correct-bg) !important;
+    animation: popIn 0.4s cubic-bezier(0.34,1.56,0.64,1);
+  }
+  .option.correct .option-key {
+    background: var(--correct) !important;
+    color: #0a0a0f !important;
+    border-color: var(--correct) !important;
+  }
+
+  /* Wrong reveal */
+  .option.wrong {
+    border-color: var(--wrong) !important;
+    background: var(--wrong-bg) !important;
+    animation: shake 0.5s ease;
+  }
+  .option.wrong .option-key {
+    background: var(--wrong) !important;
+    color: #fff !important;
+    border-color: var(--wrong) !important;
+  }
+
+  @keyframes popIn {
+    0%   { transform: scale(0.97); }
+    60%  { transform: scale(1.02) translateX(6px); }
+    100% { transform: scale(1) translateX(4px); }
+  }
+
+  @keyframes shake {
+    0%,100% { transform: translateX(0); }
+    20%     { transform: translateX(-8px); }
+    40%     { transform: translateX(8px); }
+    60%     { transform: translateX(-6px); }
+    80%     { transform: translateX(6px); }
+  }
+
+  /* ── Feedback toast ── */
+  .feedback-toast {
+    position: fixed;
+    top: 2rem; left: 50%; transform: translateX(-50%) translateY(-20px);
+    padding: 0.7rem 1.4rem;
+    border-radius: 99px;
+    font-size: 0.88rem;
+    font-weight: 500;
+    opacity: 0;
+    pointer-events: none;
+    transition: all 0.3s cubic-bezier(0.34,1.56,0.64,1);
+    z-index: 100;
+    white-space: nowrap;
+  }
+  .feedback-toast.show {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0);
+  }
+  .feedback-toast.correct-toast {
+    background: var(--correct);
+    color: #0a0a0f;
+    box-shadow: 0 8px 32px rgba(34,211,160,0.3);
+  }
+  .feedback-toast.wrong-toast {
+    background: var(--wrong);
+    color: #fff;
+    box-shadow: 0 8px 32px rgba(245,80,110,0.3);
+  }
+
+  /* ── Particle burst ── */
+  .particle {
+    position: fixed;
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    pointer-events: none;
+    z-index: 200;
+    animation: particle-fly 0.8s ease forwards;
+  }
+  @keyframes particle-fly {
+    from { opacity: 1; transform: translate(0,0) scale(1); }
+    to   { opacity: 0; transform: translate(var(--tx), var(--ty)) scale(0); }
+  }
+
+  /* ── Submit row ── */
+  .submit-row {
+    display: flex; justify-content: flex-end; margin-top: 2rem;
+  }
+
+  /* ── Result Screen ── */
+  .result-header { text-align: center; margin-bottom: 2.5rem; }
+  .result-icon {
+    font-size: 3rem; margin-bottom: 1rem;
+    animation: bounceIn 0.6s cubic-bezier(0.34,1.56,0.64,1) both;
+  }
+  @keyframes bounceIn {
+    from { transform: scale(0); opacity: 0; }
+    to   { transform: scale(1); opacity: 1; }
+  }
+  .result-title {
+    font-family: 'DM Serif Display', serif;
+    font-size: 2.2rem;
+    margin-bottom: 0.4rem;
+  }
+  .result-sub { color: var(--muted); font-size: 0.95rem; }
+
+  .score-grid {
+    display: grid; grid-template-columns: 1fr 1fr 1fr;
+    gap: 1rem; margin-bottom: 2rem;
+  }
+  .score-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 1.2rem;
+    text-align: center;
+    animation: fadeUp 0.5s ease both;
+  }
+  .score-box:nth-child(2) { animation-delay: 0.1s; }
+  .score-box:nth-child(3) { animation-delay: 0.2s; }
+  .score-num {
+    font-family: 'DM Serif Display', serif;
+    font-size: 2rem;
+    display: block;
+    margin-bottom: 0.2rem;
+  }
+  .score-num.gold { color: var(--gold); }
+  .score-num.green { color: var(--correct); }
+  .score-num.purple { color: var(--accent); }
+  .score-box-label { font-size: 0.75rem; color: var(--muted); }
+
+  /* ── Study Plan ── */
+  .plan-section { margin-top: 2rem; }
+  .plan-title {
+    font-family: 'DM Serif Display', serif;
+    font-size: 1.3rem;
+    margin-bottom: 1.2rem;
+    display: flex; align-items: center; gap: 0.5rem;
+  }
+  .plan-content {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 1.5rem;
+    font-size: 0.9rem;
+    line-height: 1.8;
+    color: var(--text);
+    white-space: pre-wrap;
+    min-height: 120px;
+    position: relative;
+  }
+  .plan-content.loading { color: var(--muted); }
+
+  /* Shimmer loader */
+  .shimmer-line {
+    height: 12px; border-radius: 6px;
+    background: linear-gradient(90deg, var(--card) 25%, var(--border) 50%, var(--card) 75%);
+    background-size: 200% 100%;
+    animation: shimmer 1.5s infinite;
+    margin-bottom: 10px;
+  }
+  .shimmer-line:nth-child(2) { width: 80%; }
+  .shimmer-line:nth-child(3) { width: 90%; }
+  .shimmer-line:nth-child(4) { width: 70%; }
+
+  @keyframes shimmer {
+    from { background-position: 200% 0; }
+    to   { background-position: -200% 0; }
+  }
+
+  /* Highlight steps in plan */
+  .step-line { color: var(--accent); font-weight: 600; }
+
+  /* ── Topic tags ── */
+  .topic-tags { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 1.5rem; }
+  .topic-tag {
+    font-size: 0.75rem;
+    padding: 0.3rem 0.75rem;
+    border-radius: 99px;
+    background: var(--wrong-bg);
+    border: 1px solid var(--wrong);
+    color: var(--wrong);
+  }
+  .topic-tag.empty { background: var(--correct-bg); border-color: var(--correct); color: var(--correct); }
+
+  /* ── Error ── */
+  .error-box {
+    background: #f5506e12;
+    border: 1px solid var(--wrong);
+    border-radius: 10px;
+    padding: 1rem;
+    font-size: 0.85rem;
+    color: var(--wrong);
+    margin-bottom: 1rem;
+  }
+
+  /* ── Loading spinner ── */
+  .spinner {
+    width: 36px; height: 36px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    margin: 0 auto 1rem;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ── Misc ── */
+  hr { border: none; border-top: 1px solid var(--border); margin: 1.5rem 0; }
+  .text-center { text-align: center; }
+  .mt-1 { margin-top: 0.5rem; }
+
+  @media (max-width: 500px) {
+    .card { padding: 1.5rem; }
+    .score-grid { grid-template-columns: 1fr; }
+    .ability-row { flex-wrap: wrap; }
+  }
+</style>
+</head>
+<body>
+
+<div class="blob blob-1"></div>
+<div class="blob blob-2"></div>
+
+<div id="feedback-toast" class="feedback-toast"></div>
+
+<div id="app">
+  <!-- Screens rendered by JS -->
+</div>
+
+<script>
+// ── State ─────────────────────────────────────────────────────────────────────
+const API = 'http://localhost:8000/api';
+
+const state = {
+  screen: 'welcome',   // welcome | loading | quiz | result
+  sessionId: null,
+  currentQuestion: null,
+  selected: null,
+  revealed: false,
+  questionsAnswered: 0,
+  totalQuestions: 10,
+  abilityScore: 0.5,
+  correctCount: 0,
+  topicsStruggled: [],
+  studyPlan: null,
+  error: null,
+  studentName: ''
+};
+
+// ── Render ────────────────────────────────────────────────────────────────────
+function render() {
+  const app = document.getElementById('app');
+  switch (state.screen) {
+    case 'welcome': app.innerHTML = renderWelcome(); break;
+    case 'loading': app.innerHTML = renderLoading(); break;
+    case 'quiz':    app.innerHTML = renderQuiz();    break;
+    case 'result':  app.innerHTML = renderResult();  break;
+  }
+  attachListeners();
+}
+
+// ── Welcome Screen ────────────────────────────────────────────────────────────
+function renderWelcome() {
+  return `
+  <div class="screen">
+    <div class="logo">GRE <span>Adaptive</span> Engine</div>
+    <div class="card">
+      <h1 class="welcome-title">Prove your<br><em>true ability.</em></h1>
+      <p class="welcome-sub">
+        An intelligent 10-question adaptive test that adjusts to your skill level in real time —
+        and generates a personalized study plan at the end.
+      </p>
+      <div class="meta-row">
+        <div class="meta-pill"><span class="dot"></span>10 Questions</div>
+        <div class="meta-pill"><span class="dot"></span>Math + Verbal</div>
+        <div class="meta-pill"><span class="dot"></span>AI Study Plan</div>
+      </div>
+      <div class="input-group">
+        <label>YOUR NAME (OPTIONAL)</label>
+        <input type="text" id="student-name" placeholder="e.g. Vissakan" maxlength="40" />
+      </div>
+      ${state.error ? `<div class="error-box">⚠ ${state.error}</div>` : ''}
+      <button class="btn btn-primary" id="btn-start" style="width:100%">
+        Begin Test →
+      </button>
+    </div>
+  </div>`;
+}
+
+// ── Loading ───────────────────────────────────────────────────────────────────
+function renderLoading() {
+  return `
+  <div class="screen text-center">
+    <div class="logo">GRE <span>Adaptive</span> Engine</div>
+    <div class="spinner"></div>
+    <p style="color:var(--muted)">Connecting to engine…</p>
+  </div>`;
+}
+
+// ── Quiz Screen ───────────────────────────────────────────────────────────────
+function renderQuiz() {
+  const q = state.currentQuestion;
+  const pct = (state.questionsAnswered / state.totalQuestions) * 100;
+  const abilityPct = ((state.abilityScore - 0.1) / 0.9) * 100;
+  const diffLabel = q.difficulty < 0.35 ? 'Easy' : q.difficulty < 0.65 ? 'Medium' : q.difficulty < 0.85 ? 'Hard' : 'Expert';
+
+  const opts = ['A','B','C','D'].map(key => {
+    let cls = 'option';
+    if (state.revealed) {
+      if (key === state.correctAnswer) cls += ' correct';
+      else if (key === state.selected && key !== state.correctAnswer) cls += ' wrong';
+    } else if (key === state.selected) {
+      cls += ' selected';
+    }
+    return `
+    <div class="${cls}" data-key="${key}" ${state.revealed ? 'style="pointer-events:none"' : ''}>
+      <div class="option-key">${key}</div>
+      <div class="option-text">${q.options[key]}</div>
+    </div>`;
+  }).join('');
+
+  const greetName = state.studentName ? `, ${state.studentName}` : '';
+
+  return `
+  <div class="screen">
+    <div class="logo">GRE <span>Adaptive</span> Engine</div>
+    <div class="card">
+      <div class="progress-wrap">
+        <div class="progress-meta">
+          <span class="progress-label">Progress${greetName}</span>
+          <span class="progress-count">${state.questionsAnswered}<span style="color:var(--muted);font-family:'DM Sans',sans-serif;font-size:0.85rem"> / ${state.totalQuestions}</span></span>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" style="width:${pct}%"></div>
+        </div>
+      </div>
+
+      <div class="ability-row">
+        <span class="ability-label">Ability Score</span>
+        <div class="ability-bar-wrap">
+          <div class="ability-bar-fill" style="width:${abilityPct}%"></div>
+        </div>
+        <span class="ability-score">${state.abilityScore.toFixed(2)}</span>
+      </div>
+
+      <div class="q-topic">${q.topic}</div>
+      <div class="difficulty-badge">
+        ${'◆'.repeat(Math.ceil(q.difficulty * 4))}${'◇'.repeat(4 - Math.ceil(q.difficulty * 4))}
+        &nbsp;${diffLabel} · ${q.difficulty.toFixed(2)}
+      </div>
+      <p class="q-text">${q.question_text}</p>
+
+      <div class="options" id="options-list">
+        ${opts}
+      </div>
+
+      <div class="submit-row">
+        ${state.revealed
+          ? `<button class="btn btn-primary" id="btn-next">${state.questionsAnswered >= state.totalQuestions ? 'See Results →' : 'Next Question →'}</button>`
+          : `<button class="btn btn-primary" id="btn-submit" ${!state.selected ? 'disabled' : ''}>Submit Answer</button>`
+        }
+      </div>
+    </div>
+  </div>`;
+}
+
+// ── Result Screen ─────────────────────────────────────────────────────────────
+function renderResult() {
+  const pct = Math.round((state.correctCount / state.totalQuestions) * 100);
+  const grade = pct >= 80 ? '🏆' : pct >= 60 ? '🎯' : pct >= 40 ? '📚' : '💪';
+  const msg   = pct >= 80 ? 'Excellent work!' : pct >= 60 ? 'Good effort!' : pct >= 40 ? 'Keep pushing!' : 'Room to grow!';
+
+  const tagHtml = state.topicsStruggled.length
+    ? state.topicsStruggled.map(t => `<span class="topic-tag">${t}</span>`).join('')
+    : `<span class="topic-tag empty">No topics struggled — impressive!</span>`;
+
+  const planHtml = state.studyPlan
+    ? formatStudyPlan(state.studyPlan)
+    : `<div class="shimmer-line"></div><div class="shimmer-line"></div><div class="shimmer-line"></div><div class="shimmer-line"></div>`;
+
+  const name = state.studentName ? `, ${state.studentName}` : '';
+
+  return `
+  <div class="screen">
+    <div class="logo">GRE <span>Adaptive</span> Engine</div>
+    <div class="card">
+      <div class="result-header">
+        <div class="result-icon">${grade}</div>
+        <h2 class="result-title">${msg}</h2>
+        <p class="result-sub">Here's how you performed${name}</p>
+      </div>
+
+      <div class="score-grid">
+        <div class="score-box">
+          <span class="score-num gold">${pct}%</span>
+          <span class="score-box-label">Accuracy</span>
+        </div>
+        <div class="score-box">
+          <span class="score-num green">${state.correctCount}/${state.totalQuestions}</span>
+          <span class="score-box-label">Correct</span>
+        </div>
+        <div class="score-box">
+          <span class="score-num purple">${state.abilityScore.toFixed(2)}</span>
+          <span class="score-box-label">Final Ability</span>
+        </div>
+      </div>
+
+      <div style="margin-bottom:1.5rem">
+        <p style="font-size:0.8rem;color:var(--muted);margin-bottom:0.6rem;letter-spacing:0.05em;text-transform:uppercase">Topics to Review</p>
+        <div class="topic-tags">${tagHtml}</div>
+      </div>
+
+      <div class="plan-section">
+        <h3 class="plan-title">✦ Your Study Plan</h3>
+        <div class="plan-content ${state.studyPlan ? '' : 'loading'}" id="plan-box">
+          ${planHtml}
+        </div>
+      </div>
+
+      <hr />
+      <div class="text-center">
+        <button class="btn btn-outline" id="btn-retake">↺ Take Another Test</button>
+      </div>
+    </div>
+  </div>`;
+}
+
+function formatStudyPlan(text) {
+  return text.split('\n').map(line => {
+    if (line.startsWith('Step')) return `<div class="step-line">${line}</div>`;
+    return `<div>${line}</div>`;
+  }).join('');
+}
+
+// ── Event Listeners ───────────────────────────────────────────────────────────
+function attachListeners() {
+  const $ = id => document.getElementById(id);
+
+  if (state.screen === 'welcome') {
+    $('btn-start').addEventListener('click', startSession);
+    $('student-name').addEventListener('keydown', e => { if (e.key === 'Enter') startSession(); });
+  }
+
+  if (state.screen === 'quiz') {
+    document.querySelectorAll('.option').forEach(el => {
+      el.addEventListener('click', () => {
+        if (state.revealed) return;
+        state.selected = el.dataset.key;
+        render();
+      });
+    });
+    const btnSubmit = $('btn-submit');
+    if (btnSubmit) btnSubmit.addEventListener('click', submitAnswer);
+    const btnNext = $('btn-next');
+    if (btnNext) btnNext.addEventListener('click', nextQuestion);
+  }
+
+  if (state.screen === 'result') {
+    $('btn-retake').addEventListener('click', resetApp);
+  }
+}
+
+// ── API Calls ─────────────────────────────────────────────────────────────────
+async function startSession() {
+  const nameInput = document.getElementById('student-name');
+  state.studentName = nameInput ? nameInput.value.trim() : '';
+  state.error = null;
+  state.screen = 'loading';
+  render();
+
+  try {
+    const res = await fetch(`${API}/session/start`, { method: 'POST' });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    state.sessionId = data.session_id;
+    state.abilityScore = data.ability_score;
+    await loadNextQuestion();
+  } catch (err) {
+    state.screen = 'welcome';
+    state.error = 'Could not connect to the server. Make sure the backend is running.';
+    render();
+  }
+}
+
+async function loadNextQuestion() {
+  try {
+    const res = await fetch(`${API}/next-question?session_id=${state.sessionId}`);
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    state.currentQuestion = data;
+    state.selected = null;
+    state.revealed = false;
+    state.correctAnswer = null;
+    state.screen = 'quiz';
+    render();
+  } catch (err) {
+    state.error = 'Failed to load question.';
+    render();
+  }
+}
+
+async function submitAnswer() {
+  if (!state.selected) return;
+
+  try {
+    const res = await fetch(`${API}/submit-answer`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        session_id: state.sessionId,
+        question_id: state.currentQuestion.question_id,
+        selected_answer: state.selected
+      })
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+
+    state.revealed = true;
+    state.correctAnswer = data.correct_answer;
+    state.abilityScore = data.new_ability_score;
+    state.questionsAnswered = data.questions_answered;
+    if (data.is_correct) state.correctCount++;
+
+    render();
+    showFeedback(data.is_correct, data.is_correct ? state.selected : null);
+
+    if (data.test_complete) {
+      // Pre-fetch study plan in background
+      fetchStudyPlan();
+    }
+  } catch (err) {
+    console.error(err);
+  }
+}
+
+async function nextQuestion() {
+  if (state.questionsAnswered >= state.totalQuestions) {
+    state.screen = 'result';
+    render();
+    // Fetch study plan if not already done
+    if (!state.studyPlan) fetchStudyPlan();
+  } else {
+    await loadNextQuestion();
+  }
+}
+
+async function fetchStudyPlan() {
+  try {
+    const res = await fetch(`${API}/study-plan?session_id=${state.sessionId}`);
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    state.studyPlan = data.study_plan;
+    state.topicsStruggled = data.topics_struggled || [];
+    if (state.screen === 'result') {
+      const box = document.getElementById('plan-box');
+      if (box) {
+        box.classList.remove('loading');
+        box.innerHTML = formatStudyPlan(state.studyPlan);
+      }
+    }
+  } catch (err) {
+    const box = document.getElementById('plan-box');
+    if (box) box.innerHTML = '<span style="color:var(--wrong)">Failed to generate study plan. Please check your API key.</span>';
+  }
+}
+
+// ── Feedback animations ───────────────────────────────────────────────────────
+function showFeedback(isCorrect, selectedKey) {
+  const toast = document.getElementById('feedback-toast');
+  toast.textContent = isCorrect ? '✓ Correct!' : '✗ Incorrect';
+  toast.className = `feedback-toast ${isCorrect ? 'correct-toast' : 'wrong-toast'} show`;
+  setTimeout(() => { toast.classList.remove('show'); }, 1800);
+
+  if (isCorrect) spawnParticles(selectedKey);
+}
+
+function spawnParticles(key) {
+  const optionEl = document.querySelector(`[data-key="${key}"]`);
+  if (!optionEl) return;
+  const rect = optionEl.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const colors = ['#22d3a0', '#7c6af5', '#f0c040', '#a590ff', '#fff'];
+
+  for (let i = 0; i < 18; i++) {
+    const p = document.createElement('div');
+    p.className = 'particle';
+    const angle = (i / 18) * Math.PI * 2;
+    const dist = 60 + Math.random() * 80;
+    p.style.cssText = `
+      left:${cx}px; top:${cy}px;
+      background:${colors[i % colors.length]};
+      --tx:${Math.cos(angle)*dist}px;
+      --ty:${Math.sin(angle)*dist}px;
+      animation-duration:${0.5 + Math.random()*0.4}s;
+    `;
+    document.body.appendChild(p);
+    setTimeout(() => p.remove(), 1000);
+  }
+}
+
+function resetApp() {
+  Object.assign(state, {
+    screen: 'welcome', sessionId: null, currentQuestion: null,
+    selected: null, revealed: false, questionsAnswered: 0,
+    abilityScore: 0.5, correctCount: 0, topicsStruggled: [],
+    studyPlan: null, error: null, studentName: ''
+  });
+  render();
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+render();
+</script>
+</body>
+</html>
